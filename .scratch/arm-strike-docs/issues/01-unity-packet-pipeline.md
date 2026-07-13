@@ -14,4 +14,4 @@ Status: `ready-for-agent`
 - セッション遷移と不正プロトコルで入力を安全に中立化する。
 - 設定の実効値とキュー状況を診断できる。
 
-Protocol authority: [kinect-bridge specification](../../../../kinect-bridge/.scratch/arm-strike-docs/spec.md)
+Protocol authority: [kinect-bridge specification](https://github.com/arm-strike/kinect-bridge/blob/feat/kinect-integration-v1/.scratch/arm-strike-docs/spec.md)
