@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.UI;
+using TMPro;
+using System.Collections;
 
 public class PlayerController : MonoBehaviour
 {
@@ -20,15 +22,6 @@ public class PlayerController : MonoBehaviour
     public float chargeRate = 150f;
     public float dashForceMultiplier = 0.4f;
 
-    [Header("--- 腕のオブジェクト設定 ---")]
-    public Transform leftArm;
-    public Transform rightArm;
-    public float swingSpeed = 500f;
-
-    [Header("--- 攻撃時の腕のカスタマイズ ---")]
-    public float attackScaleMultiplier = 1.5f;
-    public float attackOffsetAmount = 1.0f;
-
     [Header(" チャージ振動設定 ---")]
     public float shakeAmount = 0.05f;
     public Transform visualModel;
@@ -37,10 +30,30 @@ public class PlayerController : MonoBehaviour
     public ParticleSystem chargeEffect;
     public ParticleSystem dashTrailEffect;
 
-    [Header(" 【新規】UIゲージの設定")]
+    [Header(" UIゲージの設定")]
     public Slider chargeSlider;
 
+    [Header(" 速度表示UIの設定")]
+    public Text speedText;
+    public TMP_Text speedTextTMP;
+
     [HideInInspector] public bool isGigaDash = false;
+
+    [Header("Hit Effect Settings")]
+    public GameObject hitEffectPrefab;
+    public Transform effectSpawnPoint;
+
+    [Header("--- ゲーム終了の設定 ---")]
+    public float backFlyForce = 35f;
+    public GameObject gameClearImageUI;
+    public GameObject gameOverImageUI;
+    public float displayDelaySeconds = 2.0f;
+
+    [Header("--- 攻撃入力の猶予設定 ---")]
+    public float bothAttackWindow = 0.15f; // 両腕攻撃とみなす時間的猶予（秒）
+
+    public float CurrentSpeed => currentVelocity.magnitude;
+
     private Renderer ballRenderer;
     private Color originalColor;
     private bool isColorFlashing = false;
@@ -56,15 +69,22 @@ public class PlayerController : MonoBehaviour
     private KeyboardInputProvider keyboardInputFallback;
     private bool hasLoggedMissingInputHostWarning;
 
-    private Quaternion leftDefaultRot;
-    private Quaternion rightDefaultRot;
-    private Vector3 leftDefaultScale;
-    private Vector3 rightDefaultScale;
-    private Vector3 leftDefaultPos;
-    private Vector3 rightDefaultPos;
     private Vector3 visualModelDefaultPos;
     private Camera mainCamera;
     private float defaultFOV;
+
+    private Animator animator;
+
+    private bool isGameOver = false;
+    private bool isGameClear = false;
+
+    // 前フレームの攻撃入力を保持する変数（長押し防止・トリガー化用）
+    private bool prevLeftAttack = false;
+    private bool prevRightAttack = false;
+
+    // 両腕攻撃判定のためのタイマー変数
+    private float leftAttackBufferTimer = 0f;
+    private float rightAttackBufferTimer = 0f;
 
     void Start()
     {
@@ -75,12 +95,7 @@ public class PlayerController : MonoBehaviour
             defaultFOV = mainCamera.fieldOfView;
         }
 
-        leftDefaultRot = Quaternion.Euler(0, -90, 0);
-        rightDefaultRot = Quaternion.Euler(0, -90, 0);
-        leftDefaultScale = leftArm.localScale;
-        rightDefaultScale = rightArm.localScale;
-        leftDefaultPos = leftArm.localPosition;
-        rightDefaultPos = rightArm.localPosition;
+        animator = GetComponentInChildren<Animator>();
 
         if (visualModel != null)
         {
@@ -137,12 +152,21 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        if (isGameOver || isGameClear) return;
+
         PlayerInputState inputState = ReadInputState();
         float turnAxis = inputState.turnAxis;
-        bool isTurningRight = turnAxis > 0f;
-        bool isTurningLeft = turnAxis < 0f;
-        bool isAttackingLeft = inputState.leftAttackHeld;
-        bool isAttackingRight = inputState.rightAttackHeld;
+
+        // 長押しではなく「押した瞬間（Down）」を検知する
+        bool currentLeftAttack = inputState.leftAttackHeld;
+        bool currentRightAttack = inputState.rightAttackHeld;
+
+        bool leftAttackDown = currentLeftAttack && !prevLeftAttack;
+        bool rightAttackDown = currentRightAttack && !prevRightAttack;
+
+        prevLeftAttack = currentLeftAttack;
+        prevRightAttack = currentRightAttack;
+
         bool pushInput = inputState.chargeHeld;
 
         float currentTurnSpeed = pushInput ? pushTurnSpeed : normalTurnSpeed;
@@ -151,6 +175,7 @@ public class PlayerController : MonoBehaviour
             transform.Rotate(Vector3.up, turnAxis * currentTurnSpeed * Time.deltaTime);
         }
 
+        // --- チャージ・プッシュ処理 ---
         if (pushInput)
         {
             isPushing = true;
@@ -251,57 +276,163 @@ public class PlayerController : MonoBehaviour
         float driftSmoothness = pushInput ? 8f : 3f;
         currentVelocity = Vector3.Lerp(currentVelocity, targetVelocity, Time.deltaTime * driftSmoothness);
 
-        if (isAttackingLeft)
-        {
-            leftArm.localRotation = Quaternion.RotateTowards(leftArm.localRotation, Quaternion.Euler(0, -30, 0), swingSpeed * Time.deltaTime);
-            leftArm.localScale = leftDefaultScale * attackScaleMultiplier;
-            leftArm.localPosition = leftDefaultPos + new Vector3(-attackOffsetAmount, 0f, 0f);
-        }
-        else if (pushInput)
-        {
-            leftArm.localRotation = Quaternion.RotateTowards(leftArm.localRotation, Quaternion.Euler(45f, -90, 0), swingSpeed * Time.deltaTime);
-            leftArm.localScale = leftDefaultScale;
-            leftArm.localPosition = leftDefaultPos;
-        }
-        else if (isTurningLeft)
-        {
-            leftArm.localRotation = Quaternion.RotateTowards(leftArm.localRotation, Quaternion.Euler(25f, -90, 0), swingSpeed * Time.deltaTime);
-            leftArm.localScale = leftDefaultScale;
-            leftArm.localPosition = leftDefaultPos;
-        }
-        else
-        {
-            leftArm.localRotation = Quaternion.RotateTowards(leftArm.localRotation, leftDefaultRot, swingSpeed * Time.deltaTime);
-            leftArm.localScale = leftDefaultScale;
-            leftArm.localPosition = leftDefaultPos;
-        }
+        // --- 攻撃入力のバッファ管理（両腕判定の猶予を持たせる） ---
+        if (leftAttackDown) leftAttackBufferTimer = bothAttackWindow;
+        if (rightAttackDown) rightAttackBufferTimer = bothAttackWindow;
 
-        if (isAttackingRight)
+        if (leftAttackBufferTimer > 0f) leftAttackBufferTimer -= Time.deltaTime;
+        if (rightAttackBufferTimer > 0f) rightAttackBufferTimer -= Time.deltaTime;
+
+        // --- アニメーターへのパラメータ反映 ---
+        if (animator != null)
         {
-            rightArm.localRotation = Quaternion.RotateTowards(rightArm.localRotation, Quaternion.Euler(0, -150, 0), swingSpeed * Time.deltaTime);
-            rightArm.localScale = rightDefaultScale * attackScaleMultiplier;
-            rightArm.localPosition = rightDefaultPos + new Vector3(attackOffsetAmount, 0f, 0f);
-        }
-        else if (pushInput)
-        {
-            rightArm.localRotation = Quaternion.RotateTowards(rightArm.localRotation, Quaternion.Euler(-45f, -90, 0), swingSpeed * Time.deltaTime);
-            rightArm.localScale = rightDefaultScale;
-            rightArm.localPosition = rightDefaultPos;
-        }
-        else if (isTurningRight)
-        {
-            rightArm.localRotation = Quaternion.RotateTowards(rightArm.localRotation, Quaternion.Euler(-25f, -90, 0), swingSpeed * Time.deltaTime);
-            rightArm.localScale = rightDefaultScale;
-            rightArm.localPosition = rightDefaultPos;
-        }
-        else
-        {
-            rightArm.localRotation = Quaternion.RotateTowards(rightArm.localRotation, rightDefaultRot, swingSpeed * Time.deltaTime);
-            rightArm.localScale = rightDefaultScale;
-            rightArm.localPosition = rightDefaultPos;
+            animator.SetBool("IsCharging", pushInput);
+            animator.SetBool("IsGiga", isGigaDash);
+
+            // 猶予時間内に左右両方の入力が揃っているかチェック
+            if (leftAttackBufferTimer > 0f && rightAttackBufferTimer > 0f)
+            {
+                animator.SetTrigger("AttackBoth");
+                leftAttackBufferTimer = 0f;
+                rightAttackBufferTimer = 0f;
+            }
+            else if (leftAttackDown)
+            {
+                animator.SetTrigger("AttackLeft");
+            }
+            else if (rightAttackDown)
+            {
+                animator.SetTrigger("AttackRight");
+            }
         }
 
         rb.velocity = new Vector3(currentVelocity.x, rb.velocity.y, currentVelocity.z);
+
+        UpdateSpeedUI();
+    }
+
+
+    void OnCollisionEnter(Collision collision)
+    {
+        if (isGameOver || isGameClear) return;
+
+        GameObject enemyObj = (collision.gameObject.CompareTag("Enemy")) ? collision.gameObject :
+                              (collision.transform.root != null && collision.transform.root.CompareTag("Enemy")) ? collision.transform.root.gameObject : null;
+
+        if (enemyObj != null)
+        {
+            Enemy enemy = enemyObj.GetComponent<Enemy>();
+            if (enemy != null)
+            {
+                Vector3 hitPoint = collision.contacts[0].point;
+
+                // 衝突した瞬間に、すでに敵がダウン状態（HP0で倒れている状態）だったかチェック
+                bool wasDownedBeforeHit = enemy.IsDowned;
+
+                // ダメージを与える（またはダウン状態ならEnemy側のOnCollisionEnterで吹っ飛び処理が走る）
+                enemy.TakeDamage(Mathf.RoundToInt(Mathf.Max(currentVelocity.magnitude * 5f, 1f)), hitPoint, currentVelocity);
+
+                PlayHitEffect(hitPoint);
+
+                // 判定：
+                // 1. ぶつかる前からすでにダウンしていた、または今回の衝突で完全に撃破された場合
+                if (wasDownedBeforeHit || enemy.IsDefeated)
+                {
+                    currentForwardSpeed *= 0.6f;
+                    TriggerGameClear(); // 敵を倒した！ -> ゲームクリア
+                }
+                else
+                {
+                    // まだHPが残っている元気な敵に突撃してしまった場合 -> ゲームオーバー
+                    currentForwardSpeed *= 0.3f;
+                    TriggerGameOver();
+                }
+            }
+        }
+    }
+
+    private void PlayHitEffect(Vector3 position)
+    {
+        if (animator != null) animator.SetTrigger("Hit");
+
+        if (hitEffectPrefab != null)
+        {
+            Instantiate(hitEffectPrefab, position, Quaternion.identity);
+        }
+    }
+
+    private void TriggerGameClear()
+    {
+        isGameClear = true;
+
+        var camController = Camera.main.GetComponent<CameraController>();
+        if (camController != null)
+        {
+            camController.SetGameClearFOV();
+        }
+
+        StartCoroutine(GameClearSequenceRoutine());
+    }
+
+    private IEnumerator GameClearSequenceRoutine()
+    {
+        float timer = 0f;
+        while (timer < 1.0f)
+        {
+            timer += Time.deltaTime;
+            currentForwardSpeed = Mathf.Lerp(currentForwardSpeed, 0f, Time.deltaTime * 2f);
+            yield return null;
+        }
+
+        currentForwardSpeed = 0f;
+        currentVelocity = Vector3.zero;
+        if (rb != null) rb.velocity = Vector3.zero;
+
+        yield return new WaitForSeconds(displayDelaySeconds);
+        if (gameClearImageUI != null) gameClearImageUI.SetActive(true);
+    }
+
+    private void TriggerGameOver()
+    {
+        isGameOver = true;
+        currentForwardSpeed = 0f;
+        currentVelocity = Vector3.zero;
+
+        if (rb != null)
+        {
+            rb.isKinematic = false;
+            rb.velocity = Vector3.zero;
+
+            Vector3 flyDirection = (Vector3.back + Vector3.up * 0.5f).normalized;
+            rb.AddForce(flyDirection * backFlyForce, ForceMode.Impulse);
+            rb.AddTorque(Random.insideUnitSphere * 500f, ForceMode.Impulse);
+        }
+
+        StartCoroutine(GameOverSequenceRoutine());
+    }
+
+    private IEnumerator GameOverSequenceRoutine()
+    {
+        yield return new WaitForSeconds(displayDelaySeconds);
+        if (gameOverImageUI != null)
+        {
+            gameOverImageUI.SetActive(true);
+        }
+    }
+
+    private void UpdateSpeedUI()
+    {
+        float speed = currentVelocity.magnitude;
+        string speedString = $"SPEED: {speed:F1}";
+
+        if (speedTextTMP != null)
+        {
+            speedTextTMP.text = speedString;
+        }
+        else if (speedText != null)
+        {
+            speedText.text = speedString;
+        }
     }
 
     private PlayerInputState ReadInputState()

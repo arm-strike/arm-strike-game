@@ -5,6 +5,9 @@ TagManager:
   serializedVersion: 2
   tags:
   - HardPin
+  - Enemy
+  - Stone
+  - FxTemporaire
   layers:
   - Default
   - TransparentFX
@@ -12,11 +15,11 @@ TagManager:
   - 
   - Water
   - UI
-  - 
-  - 
-  - 
-  - 
-  - 
+  - Pin
+  - Enemy
+  - Player
+  - Floor
+  - Arm
   - 
   - 
   - 
