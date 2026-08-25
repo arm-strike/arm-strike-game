@@ -17617,7 +17617,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8b9c0d1e2f3a4b5c6d7e8f901a2b3c4d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  inputSource: 2
+  inputSource: 1
   dummyInput:
     turnAxis: 0
     chargeHeld: 0
@@ -20653,7 +20653,7 @@ MonoBehaviour:
   inputProvider: {fileID: 3000000003}
   tuningProfile: {fileID: 11400000, guid: 9d94576813e441459937d4078693a662, type: 2}
   autoCreateRuntimeProfile: 0
-  playerInputSourceHost: {fileID: 1881660749}
+  playerInputSourceHost: {fileID: 419791277}
   autoWirePlayerInputSourceHost: 1
 --- !u!1001 &1686328668295625093
 PrefabInstance:
